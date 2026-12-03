@@ -1,0 +1,179 @@
+/* --ink is registered as a colour so it can animate: the fixed parts of the
+   page (name, menu, logo fish) fade between dark and white ink during a dive
+   (see App.vue). */
+@property --ink {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #071a30;
+}
+
+/* the logo fish's own ink (see App.vue), registered for the same reason */
+@property --fish-ink {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #071a30;
+}
+
+:root {
+  /* The sunset sky of the home screen: three flat bands, dusty pink overhead,
+     peach, and pale yellow at the horizon. --sky (the lowest) is also the
+     page background. All are light enough for the dark ink of the name, the
+     menu and the home text. */
+  --sky-1: #eba9a6;
+  --sky-2: #f7c08e;
+  --sky: #fde3a2;
+  /* the setting sun, and the bright middle of its reflection */
+  --sun: #ff8a3c;
+  --sun-core: #ffb04f;
+  --sun-glint: #fff0b8;
+  /* clouds catch the low light. The ones drifting far off are closer to
+     the colour of the sky, so they don't merge with the banks in front. */
+  --cloud: #fff4ea;
+  --cloud-shade: #f0b2a2;
+  --cloud-far: #fbd3bb;
+  --cloud-far-shade: #eeaa99;
+  /* clouds and other white things, and their shadow */
+  --light: #ffffff;
+  --light-shade: #d3e3ee;
+  /* the surface of the sea, from the horizon towards the viewer: the bright
+     far band, the middle band, (the layer's own water colour,) and the
+     deeper near band; then the crests and troughs of the wavelets */
+  --sea-far: #46c7f4;
+  --sea-mid: #31bdf0;
+  --sea-near: #1ba8e5;
+  --sea-light: #7fdcfa;
+  --sea-dark: #1596da;
+
+  --paper: var(--sky);
+  --ink: #071a30;
+  --ink-muted: color-mix(in srgb, var(--ink) 78%, transparent);
+  --font-pixel: 'VT323', monospace;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 15px;
+  overflow: hidden;
+  cursor: crosshair;
+}
+
+::selection {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+a,
+button {
+  cursor: pointer;
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+/* ---------- shared section content ---------- */
+
+.entry {
+  margin-bottom: 22px;
+}
+
+.entry:last-child {
+  margin-bottom: 0;
+}
+
+.entry-title {
+  font-family: var(--font-pixel);
+  font-size: 22px;
+  font-weight: 400;
+  margin: 0 0 6px;
+}
+
+.entry-meta {
+  font-size: 14px;
+  color: var(--ink-muted);
+}
+
+.entry p {
+  margin: 0 0 12px;
+}
+
+.layer-content a,
+.layer-note a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.layer-content a:hover,
+.layer-note a:hover {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.link-row {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+}
+
+/* ---------- the other two skies ----------
+   Sunset is the default above. These classes sit on the page (App.vue) and
+   replace the colours of the sky, the sun or moon, the clouds and the home
+   screen's sea. The water of the layers themselves is in sections.js. */
+
+.sky--day {
+  --sky-1: #4bb1ee;
+  --sky-2: #7ac8f5;
+  --sky: #a9daf3;
+  --sun: #ffd84f;
+  --sun-core: #fff1a6;
+  --sun-glint: #fffbe0;
+  --cloud: #ffffff;
+  --cloud-shade: #cfe0ec;
+  --cloud-far: #dceefa;
+  --cloud-far-shade: #bcd6e8;
+}
+
+.sky--night {
+  --sky-1: #0a1233;
+  --sky-2: #121f4f;
+  --sky: #1c2f66;
+  /* the moon (lit side, its darker patches, its dark side, the glow round
+     it), and its silver path on the water */
+  --sun: #f1eed2;
+  --sun-core: #cdc7a0;
+  --moon-dark: #1b2a5c;
+  --moon-halo: rgb(255 255 255 / 0.05);
+  --sun-glint: #ffffff;
+  /* read by the canvas: boats show their lights */
+  --night: 1;
+  --cloud: #3d4f80;
+  --cloud-shade: #2b3a66;
+  --cloud-far: #27376a;
+  --cloud-far-shade: #1e2c58;
+  --sea-far: #1f528f;
+  --sea-mid: #18457f;
+  --sea-near: #0b2f5c;
+  /* wavelets close to the colour of the water: the night sea is calm to look at */
+  --sea-light: #2c5f9e;
+  --sea-dark: #0b2f5e;
+}

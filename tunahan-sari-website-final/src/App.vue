@@ -4,8 +4,8 @@
     <div class="gradient-background" :style="gradientStyle"></div>
     
     <!-- 3D Cube -->
-    <div class="cube-container" :style="cubeContainerStyle">
-      <div class="cube" :style="cubeStyle">
+    <div class="cube-container" ref="cubeContainer">
+      <div class="cube" :style="cubeSizeStyle" ref="cube">
         <div class="cube-face front"></div>
         <div class="cube-face back"></div>
         <div class="cube-face right"></div>
@@ -105,26 +105,9 @@ export default {
     return {
       isLoading: true,
       showContent: false,
-      loadingGradient: null, // Will store random gradient for loading screen
+      loadingGradient: null,
       activeSection: 'home',
-      mouseX: 0,
-      mouseY: 0,
-      windowWidth: window.innerWidth,
-      windowHeight: window.innerHeight,
-      baseRotateX: -25,
-      baseRotateYAngle: 0,
-      baseRotateY: 0,
-      currentRotateX: -25,
-      currentRotateY: 0,
-      cubePositionX: 0,
-      cubePositionY: 0,
-      moveAngle: 0,
-      lastMouseMove: Date.now(),
-      cubeSize: 600, // Increased default cube size
-      spinRemaining: 0,
-      spinOffsetY: 0,
-      spinSpeed: 1.8,
-      contentLoadSpinSpeed: 3.0, // Faster spin for content load animation
+      cubeSize: 600,
 
       // gradient crossfade state
       gradientPresets: {
@@ -134,25 +117,40 @@ export default {
         experience: ['#1f4143', '#0c1f21', '#2c5558'],
         contact: ['#4a2f1f', '#1a0f0f', '#6b5a3b']
       },
-      baseGradient: [], // initialized below
+      baseGradient: [],
       targetGradient: null,
-      fadeProgress: 1,
-      fading: false,
-      gradientFadeRaf: null
+      gradientFadeRaf: null,
+      currentGradientColors: null,
     };
   },
   mounted() {
+    // Plain (non-reactive) animation state — never triggers Vue re-renders
+    this._mouseX = 0;
+    this._windowWidth = window.innerWidth;
+    this._windowHeight = window.innerHeight;
+    this._baseRotateYAngle = 0;
+    this._baseRotateY = 0;
+    this._currentRotateX = -25;
+    this._currentRotateY = 0;
+    this._moveAngle = 0;
+    this._lastMouseMove = Date.now();
+    this._spinRemaining = 0;
+    this._spinOffsetY = 0;
+    this._tabVisible = true;
+
     this.updateWindowSize();
     window.addEventListener('resize', this.updateWindowSize);
-    
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+
     // Select a random gradient for loading screen
     const sections = Object.keys(this.gradientPresets);
     const randomSection = sections[Math.floor(Math.random() * sections.length)];
     this.loadingGradient = this.gradientPresets[randomSection].slice();
     console.log(`Loading with random section: ${randomSection}`);
-    
+
     // initialize baseGradient immediately (avoid null)
     this.baseGradient = this.loadingGradient.slice();
+    this.currentGradientColors = this.baseGradient.slice();
     this.animateBaseRotation(performance.now());
     
     // Show loading screen for 3 seconds
@@ -172,6 +170,7 @@ export default {
   },
   beforeUnmount() {
     window.removeEventListener('resize', this.updateWindowSize);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     if (this.gradientFadeRaf) cancelAnimationFrame(this.gradientFadeRaf);
   },
   watch: {
@@ -192,42 +191,18 @@ export default {
         default: return AppHome;
       }
     },
-    cubeStyle() {
-      const scale = 1 + Math.sin(this.moveAngle * 0.5) * 0.01;
+    cubeSizeStyle() {
+      // Only runs on resize — not every animation frame
       return {
-        transform: `rotateX(${this.currentRotateX.toFixed(3)}deg) rotateY(${this.currentRotateY.toFixed(3)}deg) scale(${scale.toFixed(3)})`,
         width: `${this.cubeSize}px`,
         height: `${this.cubeSize}px`,
         '--half': `${this.cubeSize / 2}px`
       };
     },
-    cubeContainerStyle() {
-      // Scale the cube position based on screen size
-      const positionScale = this.cubeSize / 400;
-      const scaledX = this.cubePositionX * positionScale;
-      const scaledY = this.cubePositionY * positionScale;
-      
-      return {
-        transform: `translate(calc(-50% + ${scaledX}px), calc(-50% + ${scaledY}px))`
-      };
-    },
     gradientStyle() {
-      const fallback = this.gradientPresets.home;
-      let colors = fallback;
-
-      if (this.fading && Array.isArray(this.baseGradient) && Array.isArray(this.targetGradient)) {
-        const t = 1 - Math.pow(1 - Math.min(1, this.fadeProgress), 3);
-        colors = this.baseGradient.map((from, i) => {
-          const to = this.targetGradient[i] || from;
-          const c1 = hexToRgb(from);
-          const c2 = hexToRgb(to);
-          const interp = interpolateColor(c1, c2, t);
-          return rgbToHex(interp);
-        });
-      } else if (Array.isArray(this.baseGradient) && this.baseGradient.length === 3) {
-        colors = this.baseGradient;
-      }
-
+      const colors = (Array.isArray(this.currentGradientColors) && this.currentGradientColors.length === 3)
+        ? this.currentGradientColors
+        : this.gradientPresets.home;
       return {
         background: `linear-gradient(135deg, ${colors[0]}, ${colors[1]}, ${colors[2]})`,
         backgroundSize: '300% 300%',
@@ -245,22 +220,28 @@ export default {
         this.gradientFadeRaf = null;
       }
 
-      // set up new fade
+      // set up new fade — pre-cache RGB values outside the per-frame step
       this.targetGradient = newGradient.slice();
       this.fadeProgress = 0;
       this.fading = true;
       const duration = 600;
       const start = performance.now();
 
+      const baseRgb = this.baseGradient.map(hexToRgb);
+      const targetRgb = newGradient.map(hexToRgb);
+
       const step = (now) => {
         const elapsed = now - start;
-        this.fadeProgress = Math.min(1, elapsed / duration);
-        if (this.fadeProgress < 1) {
+        const progress = Math.min(1, elapsed / duration);
+        const t = 1 - Math.pow(1 - progress, 3);
+        const colors = baseRgb.map((c1, i) => rgbToHex(interpolateColor(c1, targetRgb[i], t)));
+        this.currentGradientColors = colors;
+        if (progress < 1) {
           this.gradientFadeRaf = requestAnimationFrame(step);
         } else {
-          // finalize safely only if targetGradient exists
           if (Array.isArray(this.targetGradient)) {
             this.baseGradient = this.targetGradient.slice();
+            this.currentGradientColors = this.baseGradient.slice();
           }
           this.targetGradient = null;
           this.fading = false;
@@ -285,67 +266,71 @@ export default {
       }
       this.activeSection = newSection;
     },
-    startSpin(direction, isContentLoad = false) {
-      // Regular spin for navigation
-      if (!isContentLoad) {
-        this.spinRemaining += direction * (3 * 75);
-        return;
-      }
-      
-      // Enhanced spin for content load animation
-      this.spinRemaining += direction * (3 * 75); 
+    startSpin(direction) {
+      this._spinRemaining += direction * (3 * 75);
     },
     handleMouseMove(event) {
-      this.mouseX = event.clientX;
-      this.mouseY = event.clientY;
-      this.lastMouseMove = Date.now();
+      this._mouseX = event.clientX;
+      this._lastMouseMove = Date.now();
     },
     updateWindowSize() {
-      this.windowWidth = window.innerWidth;
-      this.windowHeight = window.innerHeight;
-      
-      // Responsive cube sizing based on both screen dimensions - bigger cube
-      const minDimension = Math.min(this.windowWidth, this.windowHeight);
+      this._windowWidth = window.innerWidth;
+      this._windowHeight = window.innerHeight;
+      const minDimension = Math.min(this._windowWidth, this._windowHeight);
       this.cubeSize = Math.min(600, Math.max(200, minDimension * 0.5));
     },
-    lerp(a, b, t) {
-      return a + (b - a) * t;
+    onVisibilityChange() {
+      this._tabVisible = !document.hidden;
     },
     animateBaseRotation(lastTimestamp) {
       const maxYaw = 25;
+      const spinSpeed = 1.8;
+      const contentLoadSpinSpeed = 3.0;
       const loop = (timestamp) => {
+        if (!this._tabVisible) {
+          requestAnimationFrame(loop);
+          return;
+        }
         const dt = Math.min(50, timestamp - lastTimestamp);
         lastTimestamp = timestamp;
-        const now = Date.now();
-        const idleTime = now - this.lastMouseMove;
+        const idleTime = Date.now() - this._lastMouseMove;
         const isIdle = idleTime > 2000;
         const floatSpeed = isIdle ? 0.002 : 0.005;
         const yawSpeed = isIdle ? 0.002 : 0.008;
-        this.baseRotateYAngle = (this.baseRotateYAngle + yawSpeed) % (Math.PI * 2);
-        this.baseRotateY = Math.sin(this.baseRotateYAngle) * maxYaw;
-        this.moveAngle = (this.moveAngle + floatSpeed) % (Math.PI * 2);
-        
-        // Base movement values
-        const baseMovementX = 25;
-        const baseMovementY = 15;
-        
-        // Scale movement based on screen size
-        const movementScale = Math.min(1, this.windowWidth / 1200);
-        this.cubePositionX = Math.sin(this.moveAngle) * baseMovementX * movementScale;
-        this.cubePositionY = Math.sin(this.moveAngle * 1.5) * baseMovementY * movementScale;
-        if (this.spinRemaining !== 0) {
-          // Use faster spin speed for larger spin values (content load animation)
-          const useSpeed = Math.abs(this.spinRemaining) > 500 ? this.contentLoadSpinSpeed : this.spinSpeed;
-          const applyMagnitude = Math.min(Math.abs(this.spinRemaining), useSpeed * dt);
-          const apply = Math.sign(this.spinRemaining) * applyMagnitude;
-          this.spinOffsetY += apply;
-          this.spinRemaining -= apply;
+        this._baseRotateYAngle = (this._baseRotateYAngle + yawSpeed) % (Math.PI * 2);
+        this._baseRotateY = Math.sin(this._baseRotateYAngle) * maxYaw;
+        this._moveAngle = (this._moveAngle + floatSpeed) % (Math.PI * 2);
+
+        const movementScale = Math.min(1, this._windowWidth / 1200);
+        const positionScale = this.cubeSize / 400;
+        const scaledX = Math.sin(this._moveAngle) * 25 * movementScale * positionScale;
+        const scaledY = Math.sin(this._moveAngle * 1.5) * 15 * movementScale * positionScale;
+
+        if (this._spinRemaining !== 0) {
+          const useSpeed = Math.abs(this._spinRemaining) > 500 ? contentLoadSpinSpeed : spinSpeed;
+          const applyMagnitude = Math.min(Math.abs(this._spinRemaining), useSpeed * dt);
+          const apply = Math.sign(this._spinRemaining) * applyMagnitude;
+          this._spinOffsetY += apply;
+          this._spinRemaining -= apply;
         }
-        const targetRotateX = this.baseRotateX;
-        const mouseInfluenceY = (this.mouseX - this.windowWidth / 2) / 25;
-        const targetRotateY = this.baseRotateY + mouseInfluenceY + this.spinOffsetY;
-        this.currentRotateX = this.lerp(this.currentRotateX, targetRotateX, 0.1);
-        this.currentRotateY = this.lerp(this.currentRotateY, targetRotateY, 0.1);
+
+        const mouseInfluenceY = (this._mouseX - this._windowWidth / 2) / 25;
+        const targetRotateX = -25;
+        const targetRotateY = this._baseRotateY + mouseInfluenceY + this._spinOffsetY;
+        this._currentRotateX = lerp(this._currentRotateX, targetRotateX, 0.1);
+        this._currentRotateY = lerp(this._currentRotateY, targetRotateY, 0.1);
+
+        // Write directly to DOM — bypasses Vue reactivity entirely
+        const scale = 1 + Math.sin(this._moveAngle * 0.5) * 0.01;
+        if (this.$refs.cube) {
+          this.$refs.cube.style.transform =
+            `rotateX(${this._currentRotateX.toFixed(3)}deg) rotateY(${this._currentRotateY.toFixed(3)}deg) scale(${scale.toFixed(3)})`;
+        }
+        if (this.$refs.cubeContainer) {
+          this.$refs.cubeContainer.style.transform =
+            `translate(calc(-50% + ${scaledX.toFixed(2)}px), calc(-50% + ${scaledY.toFixed(2)}px))`;
+        }
+
         requestAnimationFrame(loop);
       };
       requestAnimationFrame(loop);
@@ -355,7 +340,7 @@ export default {
 </script>
 
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,100;1,200;1,300;1,400;1,500;1,600;1,700;1,800;1,900&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@200;300;400;500&display=swap');
 
 html, body, #app {
   height: 100%;
@@ -396,18 +381,19 @@ body {
   position: absolute;
   top: 50%;
   left: 50%;
+  transform: translate(-50%, -50%);
   perspective: calc(2400px + 10vw); /* Increased perspective for larger cube */
   width: auto;
   height: auto;
   z-index: -2;
   pointer-events: none;
   will-change: transform;
+  contain: layout style;
 }
 
 .cube {
   position: relative;
   transform-style: preserve-3d;
-  transition: transform 0.05s ease-out;
   margin: 0 auto;
   will-change: transform;
 }
@@ -420,7 +406,9 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.6);
   box-shadow: 0 0 20px rgba(255, 255, 255, 0.15);
   opacity: 0.2;
-  backdrop-filter: saturate(180%) blur(4px);
+  backdrop-filter: blur(2px);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
