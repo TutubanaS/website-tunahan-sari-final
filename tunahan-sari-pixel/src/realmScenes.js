@@ -252,7 +252,13 @@ function space() {
     const fromLeft = rand() < 0.5
     thing.x = fromLeft ? -40 : s.cols + 40
     thing.vx = (fromLeft ? 1 : -1) * speed
-    thing.y = s.rows * (thing === sat ? 0.05 + rand() * 0.06 : 0.36 + rand() * 0.3)
+    // The satellite crosses high up, over the postcard. On a small screen the
+    // card starts right under the name and the logo fish and there is no sky
+    // above it: there the satellite passes below the card instead.
+    const card = postcardsOf(s)[0]
+    const high = !card || card.t > SAT_H * 1.5
+    if (thing === sat) sat.low = !high
+    thing.y = thing === sat ? (high ? s.rows * (0.05 + rand() * 0.06) : card.b + SAT_H + rand() * s.rows * 0.06) : s.rows * (0.36 + rand() * 0.3)
     thing.vy = thing === sat ? 0 : thing === fighters ? (rand() - 0.5) * 8 : -(rand() * 2)
     thing.alive = true
   }
@@ -309,8 +315,8 @@ function space() {
           o.vy = away * Math.max(Math.abs(o.vy ?? 0), 6)
         }
       }
-      const bounceOffCards = (a, pad) => {
-        for (const box of cards) {
+      const bounceOffCards = (a, pad, boxes = cards) => {
+        for (const box of boxes) {
           if (!inBox(box, a.x, a.y, pad)) continue
           // out through the nearest side, and moving away from it
           const sides = [
@@ -326,9 +332,12 @@ function space() {
           if (side === 'b') (a.y = box.b + pad), (a.vy = Math.abs(a.vy))
         }
       }
+      // a satellite that passes low (a small screen) is in among the kerbals:
+      // they bounce off it as they do off the card, so none drifts across it
+      const solid = sat.alive && sat.low ? [...cards, { l: sat.x - SAT_W / 2, r: sat.x + SAT_W / 2, t: sat.y - SAT_H / 2, b: sat.y + SAT_H / 2 }] : cards
       for (const a of crew) {
         clearOfFish(a, 22, 14)
-        bounceOffCards(a, 14)
+        bounceOffCards(a, 14, solid)
         // one that has just been thrown in is still fast: it slows to a drift
         if (Math.abs(a.vx) > 3.5) a.vx *= Math.exp(-2.4 * dt)
         if (Math.abs(a.vy) > 2.5) a.vy *= Math.exp(-2.4 * dt)

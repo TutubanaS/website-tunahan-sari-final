@@ -2,8 +2,9 @@
 import { SECTIONS, SURFACE } from '../sections.js'
 
 // The name (top left) and the menu: a vertical list down the right edge on
-// wide screens, in depth order from the surface down; a row along the bottom
-// on phones.
+// wide screens, in depth order from the surface down; on a phone a row along
+// the bottom, or, with the phone on its side, a row at the top beside the
+// name.
 defineProps({
   // key of the layer we are on, or null at the surface
   active: { type: String, default: null },
@@ -88,7 +89,6 @@ const STOPS = [SURFACE, ...SECTIONS.filter((s) => !s.secret)]
   text-underline-offset: 4px;
 }
 
-.sky-button:hover,
 .sky-button:focus-visible {
   color: var(--ink);
   text-decoration: underline;
@@ -116,31 +116,51 @@ const STOPS = [SURFACE, ...SECTIONS.filter((s) => !s.secret)]
   text-underline-offset: 4px;
 }
 
-.stop:hover,
 .stop:focus-visible,
 .stop.is-active {
   text-decoration: underline;
 }
 
-@media (max-width: 600px) {
+/* Only where there is a pointer that can hover. On a touch screen "hover"
+   stays on the last thing tapped, and a second word of the menu would stay
+   underlined beside the one you are at. */
+@media (hover: hover) {
+  .sky-button:hover {
+    color: var(--ink);
+    text-decoration: underline;
+  }
+
+  .stop:hover {
+    text-decoration: underline;
+  }
+}
+
+/* A phone, upright or on its side (the same query as in App.vue): no room
+   for a side list, so the menu is one row, and the name takes you back to
+   the surface. Everything that can be tapped is given a finger's worth of
+   room round it (padding, with a negative margin where the words must not
+   move). */
+@media (max-width: 600px), (max-height: 500px) {
   .id {
     top: 16px;
     left: 16px;
   }
 
   .name-button {
+    margin: -9px -10px;
+    padding: 9px 10px;
     font-size: 26px;
+    touch-action: manipulation;
   }
 
-  /* no room for a side list: one row along the bottom.
-     The name takes you back to the surface. */
+  .sky-button {
+    margin-top: 0;
+    padding: 8px 20px 14px 0;
+    touch-action: manipulation;
+  }
+
   .stops {
-    top: auto;
-    left: 10px;
-    right: 10px;
-    bottom: 14px;
     display: flex;
-    justify-content: space-between;
     gap: 0;
   }
 
@@ -150,6 +170,39 @@ const STOPS = [SURFACE, ...SECTIONS.filter((s) => !s.secret)]
 
   .stop {
     width: auto;
+    padding: 14px 6px;
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+/* upright: the row runs along the bottom, under the thumb */
+@media (max-width: 600px) {
+  .stops {
+    top: auto;
+    left: 10px;
+    right: 10px;
+    bottom: 6px;
+    justify-content: space-between;
+  }
+
+  /* the four words have to fit the narrowest phone */
+  .stop {
+    font-size: clamp(12px, 3.9vw, 15px);
+  }
+}
+
+/* on its side: there is no height to spare, so the row goes at the top, on
+   the line of the name */
+@media (min-width: 601px) and (max-height: 500px) {
+  .stops {
+    top: 6px;
+    right: 10px;
+  }
+
+  .stop {
+    padding: 14px 8px;
   }
 }
 </style>

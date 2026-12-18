@@ -98,7 +98,8 @@ const LINKS = [
   text-decoration: none;
 }
 
-.contact:hover {
+.contact:hover,
+.contact:active {
   background: none;
   color: var(--ink);
 }
@@ -117,14 +118,25 @@ const LINKS = [
   text-underline-offset: 3px;
 }
 
-/* the square turns to ink and the logo to paper */
-.contact:hover .contact-icon,
+/* the square turns to ink and the logo to paper (under a finger only while
+   it is down: on a touch screen "hover" would stay on the last one tapped) */
+.contact:active .contact-icon,
 .contact:focus-visible .contact-icon {
   background: var(--ink);
 }
 
-.contact:hover :deep(.sprite),
+.contact:active :deep(.sprite),
 .contact:focus-visible :deep(.sprite) {
   fill: var(--paper);
+}
+
+@media (hover: hover) {
+  .contact:hover .contact-icon {
+    background: var(--ink);
+  }
+
+  .contact:hover :deep(.sprite) {
+    fill: var(--paper);
+  }
 }
 </style>

@@ -1,11 +1,13 @@
 <script setup>
 import { computed } from 'vue'
 import { PORTRAITS } from '../../portraits.js'
+import CardText from '../CardText.vue'
 
 // One job, on a postcard of its own (the list is in jobs.js; the experience
 // layer puts the cards side by side, see App.vue): a framed pixel portrait,
 // beside it the years, the role, the company and the place, and under them
-// a sentence or two about the job.
+// a sentence or two about the job (which scroll, on a card too short for
+// everything: CardText).
 const props = defineProps({
   job: { type: Object, required: true },
 })
@@ -43,7 +45,7 @@ const portrait = computed(() => imageOf(props.job.portrait))
       <p class="entry-meta job-place">{{ job.place }}</p>
     </div>
   </div>
-  <p class="job-summary">{{ job.summary }}</p>
+  <CardText><p class="job-summary">{{ job.summary }}</p></CardText>
 </template>
 
 <style scoped>
@@ -86,12 +88,11 @@ const portrait = computed(() => imageOf(props.job.portrait))
 }
 
 .job-summary {
-  flex: none;
   margin: 0;
   font-size: 15px;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 600px), (max-height: 500px) {
   .job {
     gap: 16px;
   }
@@ -104,6 +105,15 @@ const portrait = computed(() => imageOf(props.job.portrait))
 
   .job-years {
     font-size: 28px;
+  }
+
+  /* a size down, so the longest job still fits its card without scrolling */
+  .job-role {
+    font-size: 15px;
+  }
+
+  .job-summary {
+    font-size: 14px;
   }
 }
 </style>

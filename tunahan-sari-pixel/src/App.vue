@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watchEffect } from 'vue'
 import { SECTIONS, SKIES, SPACE, SURFACE, skyForHour, underSky } from './sections.js'
 import { DITHER_TILE } from './sprites.js'
 import PixelBand from './components/PixelBand.vue'
@@ -46,6 +46,24 @@ const CARD_INK = '#071a30'
 const SEA_Y = 0.72
 const HOME_FISH_Y = 0.42
 const DEEP_FISH_Y = 0.2
+
+// Small screens (a phone, upright or on its side) have no room for the fish
+// to float between the name and the postcards. There, once it has dived, it
+// rests at the top beside the name, like a logo, COMPACT_FISH_Y pixels down,
+// and the postcards start right under that line. `nameRight` is where the
+// name ends, so the fish can stand next to it. (The same query is in the
+// stylesheet below, and in SideNav.vue.)
+const COMPACT = '(max-width: 600px), (max-height: 500px)'
+const COMPACT_FISH_Y = 31
+const compact = ref(false)
+const nameRight = ref(141)
+let compactQuery = null
+
+function measurePage() {
+  compact.value = compactQuery.matches
+  const box = document.querySelector('.name-button')?.getBoundingClientRect()
+  if (box?.width) nameRight.value = Math.round(box.right)
+}
 
 // The water is one tall column behind all the layers, so diving scrolls
 // through it. It is made of flat blocks of colour with hard edges; where two
@@ -150,7 +168,8 @@ function goTo(i) {
     // (not on the way up to space and back: that never touches the sea).
     if ((from === 0 && next > 0) || (next === 0 && from > 0)) {
       // fraction of the camera move at which the surface line meets the fish
-      const e = (SEA_Y - HOME_FISH_Y) / (layers - (HOME_FISH_Y - DEEP_FISH_Y))
+      const deepFishY = compact.value ? COMPACT_FISH_Y / window.innerHeight : DEEP_FISH_Y
+      const e = (SEA_Y - HOME_FISH_Y) / (layers - (HOME_FISH_Y - deepFishY))
       const t = Math.cbrt(e / 4) // inverse of the ease-in half of the camera curve
       const at = delay + travel * (from === 0 ? t : 1 - t)
       splash.value = { id: ++splashId, delay: Math.round(at) }
@@ -190,9 +209,16 @@ function nearestCard(el) {
   return best
 }
 
+// (once a frame at most: a swipe sends many scroll events between frames,
+// and each answer costs a look at every card)
+let cardsFrame = 0
 function onCardsScroll(key) {
-  const el = scrollers[key]
-  if (el) cardAt[key] = nearestCard(el)
+  if (cardsFrame) return
+  cardsFrame = requestAnimationFrame(() => {
+    cardsFrame = 0
+    const el = scrollers[key]
+    if (el) cardAt[key] = nearestCard(el)
+  })
 }
 
 function showCard(key, i) {
@@ -230,11 +256,13 @@ function onKeydown(e) {
 }
 
 // Scrolling (wheel or swipe) moves one layer at a time, unless it happens over
-// layer content that can still scroll in that direction.
+// text that can still scroll in that direction: a card's text window
+// (CardText.vue), or a whole card that is too tall for the screen.
 function contentCanScroll(target, down) {
-  const box = target.closest?.('.layer-content')
-  if (!box) return false
-  return down ? box.scrollTop + box.clientHeight < box.scrollHeight - 1 : box.scrollTop > 0
+  return ['.card-text-window', '.layer-content'].some((selector) => {
+    const box = target.closest?.(selector)
+    return box && (down ? box.scrollTop + box.clientHeight < box.scrollHeight - 1 : box.scrollTop > 0)
+  })
 }
 
 function step(dir) {
@@ -252,35 +280,79 @@ function onWheel(e) {
   step(Math.sign(e.deltaY))
 }
 
+// A swipe belongs to the text under the finger if that text could still
+// scroll that way when the finger came down. (Asked when it comes up, the
+// answer would be wrong: the swipe that brings a text to its end would also
+// dive, and take the text away just as its last line arrives.)
 function onTouchStart(e) {
+  if (e.touches.length > 1) return (touchStart = null) // a pinch, not a swipe
   const t = e.touches[0]
-  touchStart = { x: t.clientX, y: t.clientY, target: e.target }
+  touchStart = { x: t.clientX, y: t.clientY, down: contentCanScroll(e.target, true), up: contentCanScroll(e.target, false) }
 }
 
+// The dive starts while the finger is still moving, as soon as the swipe is
+// clearly up or down: waiting for the finger to lift made the page feel late.
+function onTouchMove(e) {
+  if (!touchStart || e.touches.length > 1) return
+  const t = e.touches[0]
+  const dy = touchStart.y - t.clientY // positive = finger moved up = go deeper
+  const dx = touchStart.x - t.clientX
+  if (Math.abs(dy) < 36 || Math.abs(dy) < Math.abs(dx) * 1.5) return
+  const start = touchStart
+  touchStart = null
+  if (dy > 0 ? start.down : start.up) return
+  step(Math.sign(dy))
+}
+
+// (a short flick can be over before a move has said enough)
 function onTouchEnd(e) {
   if (!touchStart) return
   const t = e.changedTouches[0]
-  const dy = touchStart.y - t.clientY // positive = finger moved up = go deeper
+  const dy = touchStart.y - t.clientY
   const dx = touchStart.x - t.clientX
   const start = touchStart
   touchStart = null
-  if (Math.abs(dy) < 50 || Math.abs(dy) < Math.abs(dx)) return
-  if (contentCanScroll(start.target, dy > 0)) return
+  if (Math.abs(dy) < 36 || Math.abs(dy) < Math.abs(dx)) return
+  if (dy > 0 ? start.down : start.up) return
   step(Math.sign(dy))
 }
+
+const onTouchCancel = () => (touchStart = null)
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('wheel', onWheel, { passive: true })
   window.addEventListener('touchstart', onTouchStart, { passive: true })
+  window.addEventListener('touchmove', onTouchMove, { passive: true })
   window.addEventListener('touchend', onTouchEnd, { passive: true })
+  window.addEventListener('touchcancel', onTouchCancel, { passive: true })
+  compactQuery = window.matchMedia(COMPACT)
+  compactQuery.addEventListener('change', measurePage)
+  window.addEventListener('resize', measurePage)
+  document.fonts?.ready.then(measurePage) // the name is narrower in its own font
+  measurePage()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('wheel', onWheel)
   window.removeEventListener('touchstart', onTouchStart)
+  window.removeEventListener('touchmove', onTouchMove)
   window.removeEventListener('touchend', onTouchEnd)
+  window.removeEventListener('touchcancel', onTouchCancel)
+  compactQuery?.removeEventListener('change', measurePage)
+  window.removeEventListener('resize', measurePage)
   timers.forEach(clearTimeout)
+})
+
+// A phone's browser draws its own bars in the page's theme colour, and shows
+// the page background wherever the page does not reach (beside the notch,
+// with the phone on its side). Both follow the dive: the top of the sky on
+// the home screen, the water of the layer further down.
+const SKY_TOP = { day: '#4bb1ee', sunset: '#eba9a6', night: '#0a1233' } // --sky-1 in style.css
+watchEffect(() => {
+  const colour = index.value === 0 ? SKY_TOP[sky.value] : (here.value.water ?? here.value.sky)
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', colour)
+  document.body.style.backgroundColor = colour
 })
 
 // A few specks of "plankton" per layer. They move with the layers, so the
@@ -327,7 +399,7 @@ const DROPS = [
 
 <template>
   <main
-    :class="['page', `sky--${sky}`, index === 0 ? 'is-surface' : 'is-deep']"
+    :class="['page', `sky--${sky}`, `at--${active ?? 'home'}`, index === 0 ? 'is-surface' : 'is-deep']"
     :style="{
       '--travel': `${travelMs}ms`,
       '--travel-delay': `${delayMs}ms`,
@@ -337,7 +409,8 @@ const DROPS = [
       '--fish-ink': index === 0 || burning ? CARD_INK : here.ink,
       '--sea-y': `${SEA_Y * 100}%`,
       '--home-fish-y': `${HOME_FISH_Y * 100}%`,
-      '--deep-fish-y': `${DEEP_FISH_Y * 100}%`,
+      '--deep-fish-y': compact ? `${COMPACT_FISH_Y}px` : `${DEEP_FISH_Y * 100}%`,
+      '--name-right': `${nameRight}px`,
     }"
   >
     <ParticleField v-if="SHOW_PARTICLES" ref="particles" />
@@ -805,6 +878,7 @@ const DROPS = [
 }
 
 .card-step {
+  position: relative;
   width: 30px;
   height: 30px;
   padding: 0 0 2px;
@@ -812,12 +886,21 @@ const DROPS = [
   background: none;
   font: inherit;
   line-height: 1;
+  touch-action: manipulation;
 }
 
-.card-step:hover:not(:disabled),
-.card-step:focus-visible {
+.card-step:focus-visible,
+.card-step:active:not(:disabled) {
   background: var(--ink);
   color: var(--paper);
+}
+
+/* (not on touch screens, where "hover" stays on the last thing tapped) */
+@media (hover: hover) {
+  .card-step:hover:not(:disabled) {
+    background: var(--ink);
+    color: var(--paper);
+  }
 }
 
 .card-step:disabled {
@@ -850,7 +933,7 @@ const DROPS = [
 .swimmer {
   position: absolute;
   z-index: 2;
-  left: 50%;
+  left: var(--fish-left, 50%); /* the middle, except on small screens (below) */
   top: var(--fish-top);
   --ink: var(--fish-ink); /* PixelFish is drawn in --ink */
   width: var(--fish-w);
@@ -858,6 +941,7 @@ const DROPS = [
   transform: translate(-50%, -50%) rotate(0deg);
   transition:
     top var(--travel) var(--ease) var(--travel-delay),
+    left var(--travel) var(--ease) var(--travel-delay),
     width var(--travel) var(--ease) var(--travel-delay),
     height var(--travel) var(--ease) var(--travel-delay),
     transform 260ms var(--ease);
@@ -903,26 +987,79 @@ const DROPS = [
   }
 }
 
-@media (max-width: 600px) {
+/* ---------- small screens ----------
+   Compact: a phone, upright (narrow) or on its side (low). There is no room
+   for the fish to float between the name and the postcards, so once it has
+   dived it rests at the top beside the name, like a logo (--deep-fish-y and
+   --name-right are set from the script, which uses the same query), and the
+   postcards start right under that line. */
+@media (max-width: 600px), (max-height: 500px) {
   .page {
-    --floor: 72px;
     --home-fish-w: 112px;
-    --content-top: calc(var(--deep-fish-y) + 36px);
-    --content-bottom: 62px;
+    --content-top: 58px;
   }
 
   .page.is-deep {
-    --fish-w: 80px;
+    --fish-w: 64px;
+    --fish-left: calc(var(--name-right) + 14px + var(--fish-w) / 2);
   }
 
   .home-card {
     top: calc(var(--home-fish-y) - var(--home-fish-w) / 4 - 18px);
-    width: calc(100vw - 24px);
+    width: min(440px, calc(100vw - 24px));
     padding: calc(var(--home-fish-w) / 2 + 18px + 12px) 14px 14px;
   }
 
   .postcard {
     box-shadow: 4px 4px 0 rgb(3 16 48 / 0.4);
+  }
+
+  .cards {
+    --shadow-room: 6px;
+  }
+
+  .cards--noted {
+    --note-room: 90px;
+  }
+
+  .layer-note {
+    margin-top: 12px;
+    padding: 12px 16px;
+  }
+
+  .layer-content {
+    --card-pad-x: 16px;
+    --card-pad-bottom: 18px;
+    padding-top: 16px;
+    font-size: 15px;
+    /* a quick flick of the thumb goes to the next card, not past it */
+    scroll-snap-stop: always;
+  }
+
+  .card-head {
+    margin-bottom: 10px;
+    font-size: 20px;
+  }
+
+  .layer-title {
+    font-size: 30px;
+    margin-bottom: 14px;
+  }
+
+  /* a finger's worth of room round each arrow (they stand 8px apart) */
+  .card-step::after {
+    content: '';
+    position: absolute;
+    inset: -9px -5px;
+  }
+}
+
+/* A phone held upright. The menu is a row along the bottom (SideNav.vue),
+   so everything stops above it. */
+@media (max-width: 600px) {
+  .page {
+    --floor: 72px;
+    --content-bottom: 58px;
   }
 
   .dither {
@@ -951,7 +1088,6 @@ const DROPS = [
 
   .cards {
     --card-w: calc(100vw - 24px);
-    --shadow-room: 6px;
   }
 
   /* several cards: each a little narrower, so the next one shows at the edge */
@@ -960,30 +1096,70 @@ const DROPS = [
     --card-gap: 12px;
   }
 
-  .cards--noted {
-    --note-room: 110px;
+  /* The postcards take nearly the whole screen here, and the fish, the
+     submarines and the jellyfish need somewhere to be: where the screen is
+     tall enough, the cards stop a little higher and leave them a band of
+     open water above the menu. (On a shorter phone every line of that goes
+     to the text.) */
+  @media (min-height: 660px) {
+    .layer--fish .cards,
+    .layer--submarine .cards,
+    .layer--deep .cards {
+      bottom: calc(var(--content-bottom) + 52px - var(--shadow-room));
+    }
   }
 
-  .layer-note {
-    margin-top: 14px;
-    padding: 12px 16px;
+  /* the narrowest phones: the note takes three lines */
+  @media (max-width: 340px) {
+    .cards--noted {
+      --note-room: 112px;
+    }
   }
 
-  .layer-content {
-    --card-pad-x: 16px;
-    --card-pad-bottom: 18px;
-    padding-top: 16px;
-    font-size: 15px;
+  /* In hell the fish is inside a ball of fire, which needs room above it
+     and to both sides: there it hangs lower, in the middle, over the card. */
+  .page.is-deep.at--hell {
+    --fish-top: 104px;
+    --fish-left: 50%;
   }
 
-  .card-head {
-    margin-bottom: 10px;
-    font-size: 20px;
+  .layer--hell .cards {
+    top: 146px;
   }
 
-  .layer-title {
-    font-size: 30px;
-    margin-bottom: 14px;
+  /* Hell: its floor (the house, the demons, the flames in front) would be
+     under the menu. So the scene ends above it, and the menu is written on
+     a strip of the same rock underneath (ROCK in realmScenes.js). */
+  .layer--hell {
+    --menu-room: 54px;
+  }
+
+  .layer--hell .realm {
+    height: calc(100% - var(--menu-room));
+  }
+
+  .layer--hell::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: var(--menu-room);
+    background: #1c0707;
+  }
+}
+
+/* A phone on its side. The menu is at the top, on the line of the name, so
+   the postcards can run down to the bottom of the screen. */
+@media (min-width: 601px) and (max-height: 500px) {
+  .page {
+    --content-bottom: 14px;
+  }
+
+  /* there is no height to keep the sea floor clear: the contact card runs
+     down over it, and the crabs walk behind */
+  .layer--seabed .cards {
+    bottom: calc(var(--content-bottom) - var(--shadow-room));
   }
 }
 

@@ -64,6 +64,18 @@ body,
   margin: 0;
 }
 
+/* The page never scrolls: a swipe changes layer (App.vue). So the browser
+   must not take the swipe for its own gestures: no pull-to-refresh and no
+   rubber band at the edges, no zoom on a double tap (pinching still zooms),
+   and no grey flash on whatever is tapped. */
+html {
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   background: var(--paper);
   color: var(--ink);
@@ -122,10 +134,19 @@ button {
   text-underline-offset: 3px;
 }
 
-.layer-content a:hover,
-.layer-note a:hover {
+.layer-content a:active,
+.layer-note a:active {
   background: var(--ink);
   color: var(--paper);
+}
+
+/* (not on touch screens, where "hover" stays on the last thing tapped) */
+@media (hover: hover) {
+  .layer-content a:hover,
+  .layer-note a:hover {
+    background: var(--ink);
+    color: var(--paper);
+  }
 }
 
 .link-row {

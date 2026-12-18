@@ -151,7 +151,40 @@ const DIVER_SIZE = DIVER_STANDING
 
 // ---------- shared: canvas size, pointer, text column, loop ----------
 
-function createStage(canvas, { setup, update, draw }) {
+// On a small screen the postcards take most of the layer, and some of what
+// is left between them, the name, the menu and the edges of the screen is
+// strips too thin for a creature: one squeezed in there shows as a sliver,
+// cut off by walls that cannot be seen. So those strips are closed: a wall
+// that nearly reaches an edge of the layer is taken to reach it, and a thin
+// gap between two walls becomes wall. What stays open is water a creature
+// fits in.
+const THIN = 40
+function sealed(walls, W, H) {
+  const out = walls.map((b) => ({
+    left: b.left < THIN ? Math.min(b.left, 0) : b.left,
+    right: W - b.right < THIN ? Math.max(b.right, W) : b.right,
+    top: b.top < THIN ? Math.min(b.top, 0) : b.top,
+    bottom: H - b.bottom < THIN ? Math.max(b.bottom, H) : b.bottom,
+  }))
+  const n = out.length
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      const a = out[i]
+      const b = out[j]
+      // b under a, with a thin strip between them
+      const left = Math.max(a.left, b.left)
+      const right = Math.min(a.right, b.right)
+      if (b.top - a.bottom > 0 && b.top - a.bottom < THIN && right > left) out.push({ left, right, top: a.bottom, bottom: b.top })
+      // b beside a, the same
+      const top = Math.max(a.top, b.top)
+      const bottom = Math.min(a.bottom, b.bottom)
+      if (b.left - a.right > 0 && b.left - a.right < THIN && bottom > top) out.push({ left: a.right, right: b.left, top, bottom })
+    }
+  }
+  return out
+}
+
+function createStage(canvas, { setup, update, draw, swims = false }) {
   const ctx = canvas.getContext('2d')
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)')
   const layer = canvas.closest('.layer')
@@ -159,6 +192,11 @@ function createStage(canvas, { setup, update, draw }) {
     W: 0,
     H: 0,
     px: 4, // size of one sprite pixel
+    small: false, // a phone, upright or on its side (the compact layout of App.vue)
+    // On an upright phone the postcards take the layer from the name down,
+    // and the open water is one band: from under the lowest card to the menu
+    // ({ top, bottom }; null on any other screen). Creatures live in it.
+    band: null,
     floor: 56, // height of the sea floor, from the layer's --floor
     seaY: 0, // where the sea starts on the home screen, from --sea-y
     light: '#ffffff', // the white of sails and foam, from --light
@@ -172,6 +210,19 @@ function createStage(canvas, { setup, update, draw }) {
     sunBox: null, // the sun's reflection on the home sea (or null)
     walls: [], // every box creatures must stay out of: postcards, menu, name, logo fish
 
+    // The heights swimming creatures keep between: the layer less a margin
+    // at its top and bottom, or, on an upright phone, the band.
+    span(top, bottom) {
+      if (!state.band) return [top, state.H - bottom]
+      const mid = (state.band.top + state.band.bottom) / 2
+      return [Math.min(mid, state.band.top + 12), Math.max(mid, state.band.bottom - 12)]
+    },
+    // whether a creature that needs this much height (and a little room
+    // above and below it) has anywhere to be
+    fits(tall) {
+      return !state.band || state.band.bottom - state.band.top >= tall + 12
+    },
+
     // true if (x, y) is inside any wall grown by the given padding
     inText(x, y, padX = 0, padY = padX) {
       return state.walls.some((b) => x > b.left - padX && x < b.right + padX && y > b.top - padY && y < b.bottom + padY)
@@ -183,6 +234,9 @@ function createStage(canvas, { setup, update, draw }) {
     // is heading towards the wall, that inward motion is turned into motion
     // along it, so it curves round the text instead of running up to it.
     steerClear(o, margin, strength) {
+      // (in the band of a phone the two walls are near wherever you are: they
+      // are only felt close up, or everything would line up along the middle)
+      if (state.band) margin = Math.min(margin, (state.band.bottom - state.band.top) * 0.4)
       let ax = 0
       let ay = 0
       const vx = o.vx || 0
@@ -290,7 +344,13 @@ function createStage(canvas, { setup, update, draw }) {
     // The layer's postcards. There can be several side by side, in a row
     // that scrolls; the ones on screen (even partly) are all walls, and so
     // is the note under the row.
-    const cards = [...(layer?.querySelectorAll('.layer-content, .layer-note') ?? [])].map(local).filter((b) => b && b.right > 0 && b.left < state.W)
+    // On a phone the gap between the row and its note is too thin to swim in
+    // (a creature there would show only as a sliver between two cards), so
+    // there the note's wall reaches up to the row.
+    const note = local(layer?.querySelector('.layer-note'))
+    const rowBox = local(layer?.querySelector('.cards-row'))
+    if (state.small && note && rowBox) note.top = Math.min(note.top, rowBox.bottom)
+    const cards = [...(layer?.querySelectorAll('.layer-content') ?? [])].map(local).concat(note).filter((b) => b && b.right > 0 && b.left < state.W)
     const mid = state.W / 2
     const offCentre = (b) => Math.abs((b.left + b.right) / 2 - mid)
     state.textBox = cards.reduce((best, b) => (!best || offCentre(b) < offCentre(best) ? b : best), null)
@@ -315,10 +375,33 @@ function createStage(canvas, { setup, update, draw }) {
     // the menu and the name are fixed on the page, but they are text too;
     // and the logo fish is kept clear as well, so nothing swims across it
     state.walls = [...cards, ...slots, local(document.querySelector('.stops')), local(document.querySelector('.name')), local(document.querySelector('.swimmer'))].filter(Boolean)
+    state.band = null
+    if (state.W <= 600 && cards.length) {
+      // An upright phone. The cards run from under the name down, nearly as
+      // wide as the screen, and the menu is a row along the bottom: the open
+      // water is the band between the lowest card and the menu, and that is
+      // all there is to know. Two walls, one above the band and one below it
+      // (wider than the layer, so the only way out of either is into the
+      // band). They stand still while the camera dives, unlike the menu and
+      // the name, which would sweep across the band and throw everything in
+      // it about.
+      const under = cards.reduce((low, b) => Math.max(low, b.bottom), 0)
+      const menu = document.querySelector('.stops')?.getBoundingClientRect()
+      const menuRoom = menu && menu.top > window.innerHeight / 2 ? window.innerHeight - menu.top : 0
+      state.band = { top: under, bottom: Math.max(under, state.H - menuRoom) }
+      const wide = { left: -1e4, right: state.W + 1e4 }
+      state.walls = [
+        { ...wide, top: -1e4, bottom: state.band.top },
+        { ...wide, top: state.band.bottom, bottom: state.H + 1e4 },
+      ]
+    } else if (state.small) state.walls = sealed(state.walls, state.W, state.H)
   }
 
   function paint() {
     ctx.clearRect(0, 0, state.W, state.H)
+    // swimming creatures, and no water to speak of (a short phone, where the
+    // cards reach down to the menu): nothing is drawn at all
+    if (swims && !state.fits(THIN - 12)) return
     // A second lock on the text rule: besides keeping creatures out of the
     // walls, nothing at all is painted inside them (this also cuts off
     // things that are wider than a creature, like a headlight beam).
@@ -371,6 +454,7 @@ function createStage(canvas, { setup, update, draw }) {
     state.W = Math.round(box.width)
     state.H = Math.round(box.height)
     state.px = state.W <= 900 ? 3 : 4
+    state.small = state.W <= 600 || state.H <= 500
     const css = getComputedStyle(canvas)
     state.floor = parseFloat(css.getPropertyValue('--floor')) || 56
     state.seaY = ((parseFloat(css.getPropertyValue('--sea-y')) || 72) / 100) * state.H
@@ -437,11 +521,12 @@ function createStage(canvas, { setup, update, draw }) {
 
 // a random point in open water: inside the layer and outside the text column
 function openWater(s, pad, top = 80, bottom = 70) {
+  const [lo, hi] = s.span(top, bottom)
   let x = 0
   let y = 0
   for (let tries = 0; tries < 40; tries++) {
     x = pad + Math.random() * (s.W - pad * 2)
-    y = top + Math.random() * (s.H - top - bottom)
+    y = lo + Math.random() * (hi - lo)
     if (!s.inText(x, y, pad)) break
   }
   const o = { x, y }
@@ -525,7 +610,9 @@ function createSchool(canvas) {
     const key = `${s.W}x${s.H}x${s.px}`
     if (key === fishFor) return
     fishFor = key
-    const count = Math.max(12, Math.min(44, Math.round((s.W * s.H) / 30000)))
+    // (on an upright phone they share one band of water: a small school)
+    const count = s.band ? 7 : Math.max(12, Math.min(44, Math.round((s.W * s.H) / 30000)))
+    const [lo, hi] = s.span(90, 70)
     fish = []
     for (let i = 0; i < count; i++) {
       const roll = Math.random()
@@ -552,7 +639,7 @@ function createSchool(canvas) {
       // find it a free spot; if the water is too crowded, do without this one
       for (let tries = 0; tries < 80; tries++) {
         const x = 40 + Math.random() * (s.W - 80)
-        const y = 90 + Math.random() * (s.H - 160)
+        const y = lo + Math.random() * (hi - lo)
         if (isFree(a, x, y, s)) {
           a.x = x
           a.y = y
@@ -573,6 +660,7 @@ function createSchool(canvas) {
     }
     bubbles = stepBubbles(bubbles, s, f, now, 9000)
 
+    const [lo, hi] = s.span(80, 60)
     for (const a of fish) {
       if (s.inText(a.x, a.y, a.hw + 6, a.hh + 6)) rescue(a, s)
 
@@ -612,8 +700,8 @@ function createSchool(canvas) {
       // stay in the layer
       if (a.x < 50) ax += 0.08
       if (a.x > s.W - 50) ax -= 0.08
-      if (a.y < 80) ay += 0.06
-      if (a.y > s.H - 60) ay -= 0.06
+      if (a.y < lo) ay += 0.06
+      if (a.y > hi) ay -= 0.06
 
       // sweep round the text: start turning a long way off, so the school
       // flows past it and never runs up against it
@@ -680,7 +768,7 @@ function createSchool(canvas) {
     }
   }
 
-  return createStage(canvas, { setup, update, draw })
+  return createStage(canvas, { setup, update, draw, swims: true })
 }
 
 // ---------- submarines ----------
@@ -717,7 +805,8 @@ function createSubs(canvas) {
   ]
 
   function setup(s) {
-    const count = s.W <= 600 ? 2 : 3
+    // (an upright phone has one band of open water: one boat patrols it)
+    const count = s.band ? 1 : s.W <= 600 ? 2 : 3
     const padX = SUB.cols * s.px * 0.5 + 8
     const padY = SUB.rows * s.px * 0.5 + 8
     subs = SLOTS.slice(0, count).map((slot, i) => {
@@ -740,8 +829,9 @@ function createSubs(canvas) {
       }
     })
 
-    // a few fish that live among the boats
-    const shoal = s.W <= 600 ? 4 : 8
+    // a few fish that live among the boats (on a phone only where the band
+    // is tall enough for them to get out of the boat's way)
+    const shoal = s.band ? (s.fits(130) ? 3 : 0) : s.W <= 600 ? 4 : 8
     if (fish.length !== shoal) {
       fish = Array.from({ length: shoal }, (_, i) => {
         const kind = FISH_KINDS[i % 4 === 3 ? 1 : 0] // mostly small ones, the odd tall one
@@ -773,6 +863,7 @@ function createSubs(canvas) {
 
   function updateFish(s, f) {
     const p = s.pointer
+    const [lo, hi] = s.span(80, 110)
     for (const a of fish) {
       let ax = (Math.random() - 0.5) * 0.05
       let ay = (Math.random() - 0.5) * 0.03
@@ -805,8 +896,8 @@ function createSubs(canvas) {
       // stay in the layer, and sweep round the text
       if (a.x < 50) ax += 0.08
       if (a.x > s.W - 50) ax -= 0.08
-      if (a.y < 80) ay += 0.06
-      if (a.y > s.H - 110) ay -= 0.06
+      if (a.y < lo) ay += 0.06
+      if (a.y > hi) ay -= 0.06
       const clear = s.steerClear(a, a.hw + 120, 0.9)
       ax += clear.ax
       ay += clear.ay
@@ -845,6 +936,22 @@ function createSubs(canvas) {
     const padY = SUB.rows * s.px * 0.5 + 8
 
     for (const a of subs) {
+      const beforeX = a.vx
+      const beforeY = a.vy
+      if (s.band) {
+        // An upright phone: the boat patrols the band of open water under
+        // the postcards from end to end, level, and comes to a finger that
+        // is down. Where the band is too low for a boat, there is none.
+        a.away = !s.fits(SUB.rows * s.px + 8)
+        if (a.away) continue
+        const goal = p.active ? p.x : s.W / 2 + Math.cos(now / 5200 + a.phase) * (s.W / 2 - padX)
+        const want = Math.max(-1.6, Math.min(1.6, (Math.max(padX, Math.min(s.W - padX, goal)) - a.x) * a.pull))
+        a.vx += (want - a.vx) * 0.045 * f
+        a.vy = 0
+        a.x += a.vx * f
+        a.y = (s.band.top + s.band.bottom) / 2 + Math.sin(now / 1900 + a.phase) * 2
+        if (Math.abs(a.vx) > 0.2) a.faceRight = a.vx > 0
+      } else {
       // target: its slot beside the pointer, or a slow drift around home.
       // If the pointer is over the text, the target is moved well away from
       // it, so the boat waits at a distance instead of pressing up to it.
@@ -864,8 +971,6 @@ function createSubs(canvas) {
         wantY *= a.speed / want
       }
       // heavy boats: they pick up and lose speed slowly
-      const beforeX = a.vx
-      const beforeY = a.vy
       a.vx += (wantX - a.vx) * 0.045 * f
       a.vy += (wantY - a.vy) * 0.045 * f
 
@@ -893,6 +998,7 @@ function createSubs(canvas) {
       a.y += a.vy * f
       s.keepOut(a, padX, padY) // the hard rule underneath: never inside the text
       if (Math.abs(a.vx) > 0.2) a.faceRight = a.vx > 0
+      }
 
       // The engine. How hard it is working: its speed, plus a kick whenever
       // it is speeding up. That drives the propeller and the wash behind it.
@@ -1042,8 +1148,9 @@ function createSubs(canvas) {
     // than the sprite, which has empty corners):
     const hullBox = (b) => ({ owner: b, left: b.x - SUB.cols * px * 0.46, right: b.x + SUB.cols * px * 0.46, top: b.y - SUB.rows * px * 0.2, bottom: b.y + SUB.rows * px * 0.42 })
     const fishBox = (b) => ({ owner: b, left: b.x - b.hw, right: b.x + b.hw, top: b.y - b.hh, bottom: b.y + b.hh })
-    const boxes = [...subs.map(hullBox), ...fish.map(fishBox)]
-    for (const a of subs) drawBeam(ctx, s, a, boxes.filter((box) => box.owner !== a), now)
+    const afloat = subs.filter((a) => !a.away)
+    const boxes = [...afloat.map(hullBox), ...fish.map(fishBox)]
+    for (const a of afloat) drawBeam(ctx, s, a, boxes.filter((box) => box.owner !== a), now)
 
     ctx.fillStyle = ink
     for (const a of fish) {
@@ -1052,12 +1159,12 @@ function createSubs(canvas) {
     }
 
     // the boats; the propeller's two frames alternate as it turns
-    for (const a of subs) drawPalette(ctx, a.frames[Math.abs(Math.floor(a.spin)) % 2], a.x, a.y, px, a.faceRight)
+    for (const a of afloat) drawPalette(ctx, a.frames[Math.abs(Math.floor(a.spin)) % 2], a.x, a.y, px, a.faceRight)
     ctx.globalAlpha = 1
     ctx.fillStyle = ink
   }
 
-  return createStage(canvas, { setup, update, draw })
+  return createStage(canvas, { setup, update, draw, swims: true })
 }
 
 // ---------- deep sea: jellyfish, glowing plankton, anglerfish ----------
@@ -1116,7 +1223,7 @@ function createDeep(canvas) {
     // the anglerfish starts in the left margin on wide screens, beside the
     // logo fish on narrow ones, and swims from there
     if (!angler) {
-      const spot = s.W > 1200 ? { x: s.W * 0.25 - 140, y: s.H * 0.52 } : { x: s.W * 0.18, y: s.H * 0.2 }
+      const spot = s.W > 1200 ? { x: s.W * 0.25 - 140, y: s.H * 0.52 } : s.band ? { x: s.W * 0.2, y: (s.band.top + s.band.bottom) / 2 } : { x: s.W * 0.18, y: s.H * 0.2 }
       angler = { x: spot.x, y: spot.y, vx: 0, vy: 0, faceRight: false, goal: null, nextGoal: 0 }
     }
     angler.goal = null
@@ -1126,10 +1233,12 @@ function createDeep(canvas) {
   function update(s, f, now) {
     const p = s.pointer
 
+    const [lo, hi] = s.span(120, 120)
     for (const j of jellies) {
       // the bell squeezes once per period; each squeeze is a small push up
+      // (a smaller one in the low band of water of a phone)
       const pulsing = ((now + j.phase) % j.period) / j.period < 0.28
-      if (pulsing && !j.wasPulsing) j.vy -= 1.1
+      if (pulsing && !j.wasPulsing) j.vy -= s.band ? 0.5 : 1.1
       j.wasPulsing = pulsing
       j.vy += 0.012 * f // and it sinks slowly in between
       j.vx += (Math.random() - 0.5) * 0.02 * f
@@ -1146,11 +1255,21 @@ function createDeep(canvas) {
         }
       }
 
+      // in the band of a phone they are all at one height: they keep apart
+      // sideways, or one would drift across another
+      if (s.band) {
+        const room = JELLY_A.cols * s.px + 18
+        for (const k of jellies) {
+          const dx = j.x - k.x
+          if (k !== j && Math.abs(dx) < room) j.vx += (dx < 0 || (dx === 0 && j.phase < k.phase) ? -1 : 1) * (1 - Math.abs(dx) / room) * 0.09 * f
+        }
+      }
+
       // stay in the layer
       if (j.x < 60) j.vx += 0.03 * f
       if (j.x > s.W - 60) j.vx -= 0.03 * f
-      if (j.y < 120) j.vy += 0.05 * f
-      if (j.y > s.H - 120) j.vy -= 0.06 * f
+      if (j.y < lo) j.vy += 0.05 * f
+      if (j.y > hi) j.vy -= 0.06 * f
 
       // drift round the text, never up against it
       const clear = s.steerClear(j, JELLY_A.cols * s.px * 0.5 + 110, 0.16)
@@ -1208,6 +1327,10 @@ function createDeep(canvas) {
   function updateAngler(s, f, now) {
     const a = angler
     const p = s.pointer
+    // In the band of water of a phone it could not pass a jellyfish without
+    // swimming through it: it only comes where the band is tall enough.
+    a.away = !s.fits(130)
+    if (a.away) return
     const padX = ANGLER_S.cols * s.px * 0.5 + 8
     const padY = ANGLER_S.rows * s.px * 0.5 + 8
 
@@ -1228,8 +1351,9 @@ function createDeep(canvas) {
       target = { x: a.goal.x, y: a.goal.y }
     }
     // a target over the text is moved well away from it, so the fish waits
-    // at a distance
-    s.keepOut(target, padX + 80, padY + 60)
+    // at a distance (in the band of a phone there is no distance to keep)
+    if (s.band) s.keepOut(target, padX, padY)
+    else s.keepOut(target, padX + 80, padY + 60)
 
     let wantX = (target.x - a.x) * 0.02
     let wantY = (target.y - a.y) * 0.02
@@ -1279,7 +1403,7 @@ function createDeep(canvas) {
       drawSprite(ctx, sprite, j.x, j.y, px, false, s.light)
     }
 
-    if (angler) {
+    if (angler && !angler.away) {
       // a dark shape with white eye and teeth
       ctx.globalAlpha = 1
       ctx.fillStyle = ANGLER_BODY
@@ -1302,7 +1426,7 @@ function createDeep(canvas) {
     ctx.fillStyle = ink
   }
 
-  return createStage(canvas, { setup, update, draw })
+  return createStage(canvas, { setup, update, draw, swims: true })
 }
 
 // ---------- sea floor: crabs and a diver ----------

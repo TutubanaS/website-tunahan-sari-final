@@ -14,7 +14,8 @@
 //           moment (called after init, before the one draw)
 // and `s` is what it draws with: s.cols, s.rows, s.px, s.t (seconds the scene
 // has been running), s.rect, s.sprite, s.layer, s.blit, s.line, s.ctx, and
-// s.pointer ({ x, y, active }: where the pointer is, in scene pixels).
+// s.pointer ({ x, y, active }: where the pointer is, in scene pixels; a finger
+// counts only while it is on the screen).
 
 export function createScene(canvas, scene) {
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -144,8 +145,15 @@ export function createScene(canvas, scene) {
     s.pointer.active = e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom
   }
   const onLeave = () => (s.pointer.active = false)
+  // a finger is gone when it lifts (a mouse stays where it is); without
+  // this, a scene would go on reacting to the last place tapped
+  const onRelease = (e) => {
+    if (e.pointerType !== 'mouse') s.pointer.active = false
+  }
   window.addEventListener('pointermove', onMove, { passive: true })
   window.addEventListener('pointerdown', onMove, { passive: true })
+  window.addEventListener('pointerup', onRelease, { passive: true })
+  window.addEventListener('pointercancel', onRelease, { passive: true })
   window.addEventListener('blur', onLeave)
   document.documentElement.addEventListener('mouseleave', onLeave)
 
@@ -162,6 +170,8 @@ export function createScene(canvas, scene) {
     observer.disconnect()
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerdown', onMove)
+    window.removeEventListener('pointerup', onRelease)
+    window.removeEventListener('pointercancel', onRelease)
     window.removeEventListener('blur', onLeave)
     document.documentElement.removeEventListener('mouseleave', onLeave)
   }
